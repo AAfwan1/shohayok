@@ -2,7 +2,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useDispatch, useSelector } from "react-redux";
 
@@ -37,6 +37,7 @@ import {
 
 export default function AuthForm({ mode = "login" }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const dispatch = useDispatch();
 
   const {
@@ -238,7 +239,9 @@ export default function AuthForm({ mode = "login" }) {
       }
 
       if (!/^\d{6}$/.test(registration.code)) {
-        notify("Unable to verify your request. Please check the code and try again.");
+        notify(
+          "Unable to verify your request. Please check the code and try again."
+        );
         return;
       }
 
@@ -279,10 +282,23 @@ export default function AuthForm({ mode = "login" }) {
           })
         ).unwrap();
 
-        router.push("/");
+        const next = searchParams.get("next");
+
+        // Only allow safe internal redirects.
+        const redirectTo =
+          next &&
+          next.startsWith("/") &&
+          !next.startsWith("//") &&
+          !next.includes("\\")
+            ? next
+            : "/";
+
+        router.replace(redirectTo);
         router.refresh();
       } catch {
-        notify("Invalid credentials. Please check your details and try again.");
+        notify(
+          "Invalid credentials. Please check your details and try again."
+        );
       }
 
       return;
@@ -365,7 +381,6 @@ export default function AuthForm({ mode = "login" }) {
       <div className="pointer-events-none absolute -bottom-40 -left-20 h-[450px] w-[450px] rounded-full bg-[#c9434b]/5 blur-3xl" />
 
       <div className="relative mx-auto grid min-h-[calc(100vh-80px)] max-w-[1440px] items-center gap-10 px-5 py-10 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-12 lg:py-14">
-
         {/* BRAND PANEL */}
         <section className="relative hidden min-h-[690px] overflow-hidden rounded-[32px] bg-[#153b29] p-10 text-white shadow-2xl shadow-[#153b29]/10 lg:flex lg:flex-col lg:justify-between xl:p-14">
           <div className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full border border-white/[0.07]" />

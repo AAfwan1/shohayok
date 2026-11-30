@@ -200,22 +200,14 @@ function SiteHeaderContent() {
 
                   {profileOpen && (
                     <div className="absolute right-0 top-12 z-50 w-56 rounded-xl border border-[#e7ede7] bg-white p-2 shadow-xl shadow-[#153b29]/10">
-                      <Link
-                        href={profileHref}
-                        onClick={closeMenus}
-                        className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-semibold text-[#34443a] transition hover:bg-[#f2f7f2] hover:text-[#176b45]"
-                      >
-                        <FiUser size={17} />
-                        My Profile
-                      </Link>
 
                       <Link
                         href={dashboardHref}
                         onClick={closeMenus}
                         className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-semibold text-[#34443a] transition hover:bg-[#f2f7f2] hover:text-[#176b45]"
                       >
-                        <FiGrid size={17} />
-                        Dashboard
+                        <FiUser size={17} />
+                        My Profile
                       </Link>
 
                       <div className="my-1 border-t border-[#edf1ec]" />

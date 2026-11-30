@@ -3,29 +3,29 @@ const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
 ).replace(/\/+$/, "");
 
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+
 const ALLOWED_TYPES = [
   "image/jpeg",
   "image/png",
   "image/webp",
 ];
 
-const MAX_SIZE = 5 * 1024 * 1024;
-
-export async function uploadImage(file, imageType) {
-  if (!(file instanceof File)) {
-    throw new Error("Please select an image.");
+export async function uploadImage(file, imageType = "profile") {
+  if (!file || !(file instanceof File)) {
+    throw new Error("Please select a valid image.");
   }
 
-  if (!["profile", "cover"].includes(imageType)) {
+  if (!["profile", "cover", "post"].includes(imageType)) {
     throw new Error("Invalid image type.");
   }
 
   if (!ALLOWED_TYPES.includes(file.type)) {
-    throw new Error("Only JPG, PNG and WebP images are supported.");
+    throw new Error("Only JPG, PNG and WEBP images are supported.");
   }
 
-  if (file.size <= 0 || file.size > MAX_SIZE) {
-    throw new Error("Image must be smaller than 5MB.");
+  if (file.size <= 0 || file.size > MAX_IMAGE_SIZE) {
+    throw new Error("Image size must not exceed 5MB.");
   }
 
   const response = await fetch(

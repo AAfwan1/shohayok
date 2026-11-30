@@ -11,6 +11,8 @@ import { fetchPublicProfile } from "@/redux/features/user/userThunks";
 
 import ProfileHeader from "@/components/profile/ProfileHeader";
 import ProfileDetails from "@/components/profile/ProfileDetails";
+import ProfilePosts from "@/components/profile/ProfilePosts";
+
 import {
   ProfileLoading,
   ProfileError,
@@ -118,6 +120,12 @@ function UserProfileContent() {
             Sharing is currently unavailable.
           </p>
         )}
+
+        <ProfilePosts
+          key={`${id}-${isOwnProfile ? "own" : "public"}`}
+          userId={String(id)}
+          isOwnProfile={isOwnProfile}
+        />
 
         <section className="mt-12 rounded-2xl border border-[#e2ece3] bg-[#edf5ee] p-5 sm:p-6">
           <div className="flex items-start gap-3">
