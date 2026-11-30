@@ -4,11 +4,27 @@ import User from "../models/User.js";
 import Post from "../models/Post.js";
 import Interest from "../models/Interest.js";
 
+/* =========================================================
+   HELPER FUNCTIONS
+========================================================= */
+
+/**
+ * Checks whether a supplied value is a valid MongoDB ObjectId.
+ * Used to validate post IDs and user IDs before database queries.
+ */
 const isValidId = (id) => mongoose.isValidObjectId(id);
 
+/**
+ * Retrieves the authenticated user's basic account information.
+ * Only selects fields required for authorization and account checks.
+ */
 const getActor = (req) =>
   User.findById(req.user.id).select("_id role emailVerified");
 
+/**
+ * Validates an image URL.
+ * Allows HTTP/HTTPS URLs and rejects URLs containing credentials.
+ */
 const validImage = (value) => {
   if (!value) return true;
 
@@ -24,10 +40,27 @@ const validImage = (value) => {
   }
 };
 
+/**
+ * Validates an optional date value.
+ * Accepts undefined, null, or a valid date.
+ */
 const validDate = (value) =>
   value === undefined ||
   value === null ||
   (!Number.isNaN(new Date(value).getTime()));
+
+/**
+ * Validates and sanitizes post creation/update data.
+ *
+ * Supported types:
+ * - event
+ * - donation_request
+ *
+ * partial = false: validates required fields for creation.
+ * partial = true: validates only fields supplied for updates.
+ *
+ * Returns validated update data or null when invalid.
+ */
 
 function validatePost(body, type, partial = false) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -81,16 +114,16 @@ function validatePost(body, type, partial = false) {
     updates.images = body.images.map((image) => image.trim());
   }
 
+  // Event details
   if (type === "event") {
-    const details = body.eventDetails;
-
     if (!partial || Object.hasOwn(body, "eventDetails")) {
+      const details = body.eventDetails;
+
       if (!details || typeof details !== "object" || Array.isArray(details)) {
         return null;
       }
 
-      const startAt = details.startAt;
-      const endAt = details.endAt;
+      const { startAt, endAt, location, address, category } = details;
 
       if (
         !validDate(startAt) ||
@@ -98,27 +131,30 @@ function validatePost(body, type, partial = false) {
         !startAt ||
         !endAt ||
         new Date(endAt) <= new Date(startAt) ||
-        typeof details.location !== "string" ||
-        !details.location.trim() ||
-        details.location.length > 200 ||
-        (details.address !== undefined &&
-          (typeof details.address !== "string" ||
-            details.address.length > 300))
+        typeof location !== "string" ||
+        !location.trim() ||
+        location.trim().length > 200 ||
+        (category !== undefined &&
+          (typeof category !== "string" || category.trim().length > 100)) ||
+        (address !== undefined &&
+          (typeof address !== "string" || address.trim().length > 300))
       ) return null;
 
       updates.eventDetails = {
         startAt: new Date(startAt),
         endAt: new Date(endAt),
-        location: details.location.trim(),
-        address: details.address?.trim() || "",
+        location: location.trim(),
+        address: address?.trim() || "",
+        category: category?.trim() || "",
       };
     }
   }
 
+  // Donation request details
   if (type === "donation_request") {
-    const details = body.donationDetails;
-
     if (!partial || Object.hasOwn(body, "donationDetails")) {
+      const details = body.donationDetails;
+
       if (
         !details ||
         typeof details !== "object" ||
@@ -126,9 +162,12 @@ function validatePost(body, type, partial = false) {
         !Number.isFinite(details.goalAmount) ||
         details.goalAmount < 1 ||
         details.goalAmount > 1000000000 ||
+        typeof details.location !== "string" ||
+        !details.location.trim() ||
+        details.location.trim().length > 200 ||
         (details.category !== undefined &&
           (typeof details.category !== "string" ||
-            details.category.length > 100)) ||
+            details.category.trim().length > 100)) ||
         !validDate(details.neededBy)
       ) return null;
 
@@ -136,6 +175,7 @@ function validatePost(body, type, partial = false) {
         goalAmount: details.goalAmount,
         currency: "BDT",
         category: details.category?.trim() || "",
+        location: details.location.trim(),
         neededBy: details.neededBy ? new Date(details.neededBy) : null,
       };
     }
@@ -144,6 +184,11 @@ function validatePost(body, type, partial = false) {
   return Object.keys(updates).length ? updates : null;
 }
 
+
+/**
+ * Parses and limits pagination query parameters.
+ * Maximum page size is 30 records.
+ */
 function pagination(query) {
   const page = Math.max(1, Number.parseInt(query.page, 10) || 1);
   const limit = Math.min(
@@ -154,7 +199,20 @@ function pagination(query) {
   return { page, limit, skip: (page - 1) * limit };
 }
 
-// CREATE POST
+/* =========================================================
+   POST CREATION
+========================================================= */
+
+/**
+ * CREATE POST
+ *
+ * Route: POST /api/posts
+ * Access: Authenticated, email-verified users.
+ *
+ * Creates an event or donation request.
+ * Every new post starts with pending status.
+ * Admin/moderator approval is required before public visibility.
+ */
 export async function createPost(req, res) {
   let createdPost;
 
@@ -225,23 +283,54 @@ export async function createPost(req, res) {
   }
 }
 
-// PUBLIC APPROVED FEED
+/* =========================================================
+   PUBLIC POST FEED
+========================================================= */
+
+/**
+ * GET ALL APPROVED POSTS
+ *
+ * Route: GET /api/posts
+ * Access: Public.
+ *
+ * Returns approved events and donation requests.
+ * Optional type filter:
+ * - ?type=event
+ * - ?type=donation_request
+ *
+ * Results are sorted newest to oldest.
+ * Supports pagination and safe author population.
+ * Pending and rejected posts are never returned.
+ */
+
 export async function getPosts(req, res) {
   try {
     const { page, limit, skip } = pagination(req.query);
-    const filter = { status: "approved" };
+    const { type } = req.query;
 
-    if (["event", "donation_request"].includes(req.query.type)) {
-      filter.type = req.query.type;
+    if (type && !["event", "donation_request"].includes(type)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post type.",
+      });
     }
+
+    const filter = {
+      status: "approved",
+      ...(type ? { type } : {}),
+    };
 
     const [posts, total] = await Promise.all([
       Post.find(filter)
+        .select(
+          "author type title description coverImage images eventDetails donationDetails interestCount shareCount createdAt updatedAt"
+        )
         .populate("author", "fullName username profileImage")
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
+
       Post.countDocuments(filter),
     ]);
 
@@ -267,14 +356,36 @@ export async function getPosts(req, res) {
   }
 }
 
-// CURRENT USER'S POSTS, INCLUDING PENDING/REJECTED
+
+/* =========================================================
+   AUTHENTICATED USER POSTS
+========================================================= */
+
+/**
+ * GET CURRENT USER'S POSTS
+ *
+ * Route: GET /api/posts/mine
+ * Access: Authenticated users.
+ *
+ * Returns all posts belonging to the logged-in user,
+ * including pending, approved and rejected posts.
+ * Sorted newest to oldest with pagination.
+ */
 export async function getMyPosts(req, res) {
   try {
     const { page, limit, skip } = pagination(req.query);
     const filter = { author: req.user.id };
 
     const [posts, total] = await Promise.all([
-      Post.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      Post.find(filter)
+        .select(
+          "author type title description coverImage images eventDetails donationDetails status rejectionReason interestCount shareCount createdAt updatedAt"
+        )
+        .populate("author", "fullName username profileImage")
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
       Post.countDocuments(filter),
     ]);
 
@@ -292,7 +403,6 @@ export async function getMyPosts(req, res) {
     });
   } catch (error) {
     console.error("Get own posts error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to retrieve your posts.",
@@ -300,7 +410,16 @@ export async function getMyPosts(req, res) {
   }
 }
 
-// PUBLIC POSTS FOR A USER PROFILE
+/**
+ * GET A USER'S PUBLIC POSTS
+ *
+ * Route: GET /api/posts/user/:userId
+ * Access: Public.
+ *
+ * Returns only approved posts created by the specified user.
+ * Never exposes pending or rejected posts.
+ * Supports pagination and newest-first sorting.
+ */
 export async function getUserPosts(req, res) {
   try {
     const { userId } = req.params;
@@ -347,7 +466,20 @@ export async function getUserPosts(req, res) {
   }
 }
 
-// SINGLE PUBLIC POST
+/* =========================================================
+   SINGLE POST
+========================================================= */
+
+/**
+ * GET SINGLE APPROVED POST
+ *
+ * Route: GET /api/posts/:id
+ * Access: Public.
+ *
+ * Retrieves one approved event or donation request.
+ * Returns 404 for invalid IDs, missing posts,
+ * pending posts and rejected posts.
+ */
 export async function getPost(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -382,7 +514,23 @@ export async function getPost(req, res) {
   }
 }
 
-// EDIT OWN POST; ADMIN CAN EDIT ANY POST
+/* =========================================================
+   POST UPDATES
+========================================================= */
+
+/**
+ * UPDATE POST
+ *
+ * Route: PATCH /api/posts/:id
+ * Access: Post owner or admin.
+ *
+ * Owners can edit their own posts.
+ * Admins can edit any user's posts.
+ * Moderators cannot edit another user's post.
+ *
+ * Owner edits reset approval status to pending.
+ * Admin edits preserve the existing moderation status.
+ */
 export async function updatePost(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -448,7 +596,23 @@ export async function updatePost(req, res) {
   }
 }
 
-// DELETE OWN POST; ADMIN CAN DELETE ANY POST
+/* =========================================================
+   POST DELETION
+========================================================= */
+
+/**
+ * DELETE POST
+ *
+ * Route: DELETE /api/posts/:id
+ * Access: Post owner or admin.
+ *
+ * Owners can delete their own posts.
+ * Admins can delete any post.
+ * Moderators cannot delete another user's post.
+ *
+ * Also deletes associated interests and removes
+ * the post reference from the author's User document.
+ */
 export async function deletePost(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -495,12 +659,26 @@ export async function deletePost(req, res) {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to delete post.",
+      message: "Unable to delete this post.",
     });
   }
 }
 
-// ADMIN/MODERATOR REVIEW QUEUE
+/* =========================================================
+   POST MODERATION
+========================================================= */
+
+/**
+ * GET MODERATION QUEUE
+ *
+ * Route: GET /api/posts/moderation
+ * Access: Admin and moderator.
+ *
+ * Returns posts filtered by moderation status.
+ * Defaults to pending posts.
+ * Supports pagination.
+ * Oldest pending posts appear first for review.
+ */
 export async function getModerationPosts(req, res) {
   try {
     const { page, limit, skip } = pagination(req.query);
@@ -542,7 +720,16 @@ export async function getModerationPosts(req, res) {
   }
 }
 
-// ADMIN/MODERATOR APPROVAL OR REJECTION
+/**
+ * APPROVE OR REJECT POST
+ *
+ * Route: PATCH /api/posts/:id/moderation
+ * Access: Admin and moderator.
+ *
+ * Approves or rejects a post.
+ * Records the reviewer and review date.
+ * Rejection requires a reason.
+ */
 export async function moderatePost(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -598,7 +785,21 @@ export async function moderatePost(req, res) {
   }
 }
 
-// REGISTER INTEREST IN AN APPROVED EVENT
+/* =========================================================
+   EVENT INTEREST
+========================================================= */
+
+/**
+ * ADD INTEREST TO EVENT
+ *
+ * Route: PUT /api/posts/:id/interest
+ * Access: Authenticated users.
+ *
+ * Only approved events accept interest.
+ * Users cannot register interest in their own events.
+ * Duplicate interest records are prevented by the
+ * unique compound index in the Interest model.
+ */
 export async function addInterest(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -657,7 +858,15 @@ export async function addInterest(req, res) {
   }
 }
 
-// REMOVE INTEREST
+/**
+ * REMOVE INTEREST FROM EVENT
+ *
+ * Route: DELETE /api/posts/:id/interest
+ * Access: Authenticated users.
+ *
+ * Removes the current user's interest record.
+ * Decreases the event's interest count when a record exists.
+ */
 export async function removeInterest(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -694,11 +903,40 @@ export async function removeInterest(req, res) {
   }
 }
 
-// CHECK WHETHER CURRENT USER IS INTERESTED
+/**
+ * CHECK CURRENT USER'S EVENT INTEREST
+ *
+ * Route: GET /api/posts/:id/interest
+ * Access: Authenticated users.
+ *
+ * Checks whether the logged-in user has registered
+ * interest in the specified post.
+ */
+
 export async function getMyInterest(req, res) {
   try {
+    if (!isValidId(req.params.id)) {
+      return res.status(404).json({
+        success: false,
+        message: "Event not found.",
+      });
+    }
+
+    const post = await Post.findOne({
+      _id: req.params.id,
+      type: "event",
+      status: "approved",
+    }).select("_id");
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Event not found.",
+      });
+    }
+
     const interested = await Interest.exists({
-      post: req.params.id,
+      post: post._id,
       user: req.user.id,
     });
 
@@ -716,7 +954,17 @@ export async function getMyInterest(req, res) {
   }
 }
 
-// EVENT OWNER OR ADMIN CAN SEE INTERESTED USERS
+
+/**
+ * GET INTERESTED USERS
+ *
+ * Route: GET /api/posts/:id/interests
+ * Access: Event owner or admin.
+ *
+ * Returns paginated user information for people
+ * interested in the specified event.
+ * Does not expose attendee information to unauthorized users.
+ */
 export async function getInterestedUsers(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -784,7 +1032,19 @@ export async function getInterestedUsers(req, res) {
   }
 }
 
-// TRACK A SHARE ACTION
+/* =========================================================
+   POST SHARING
+========================================================= */
+
+/**
+ * TRACK POST SHARE
+ *
+ * Route: POST /api/posts/:id/share
+ * Access: Public.
+ *
+ * Increments the share count of an approved post.
+ * Does not expose pending or rejected posts.
+ */
 export async function sharePost(req, res) {
   try {
     if (!isValidId(req.params.id)) {

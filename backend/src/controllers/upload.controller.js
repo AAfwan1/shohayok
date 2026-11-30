@@ -1,3 +1,4 @@
+
 import { randomUUID } from "node:crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -12,11 +13,13 @@ const ALLOWED_IMAGES = {
   "image/webp": "webp",
 };
 
+const IMAGE_TYPES = ["profile", "cover", "post"];
+
 export async function createProfileImageUpload(req, res) {
   try {
     const { imageType, contentType, size } = req.body;
 
-    if (!["profile", "cover"].includes(imageType)) {
+    if (!IMAGE_TYPES.includes(imageType)) {
       return res.status(400).json({
         success: false,
         message: "Invalid image type.",
@@ -48,13 +51,12 @@ export async function createProfileImageUpload(req, res) {
     }
 
     const extension = ALLOWED_IMAGES[contentType];
+    const userId = req.user.id;
 
-    const key = [
-      "users",
-      req.user.id,
-      imageType,
-      `${randomUUID()}.${extension}`,
-    ].join("/");
+    const key =
+      imageType === "post"
+        ? `posts/${userId}/${randomUUID()}.${extension}`
+        : `users/${userId}/${imageType}/${randomUUID()}.${extension}`;
 
     const command = new PutObjectCommand({
       Bucket: bucket,
@@ -85,7 +87,7 @@ export async function createProfileImageUpload(req, res) {
       },
     });
   } catch (error) {
-    console.error("Profile image upload URL error:", error);
+    console.error("Image upload URL error:", error);
 
     return res.status(500).json({
       success: false,
