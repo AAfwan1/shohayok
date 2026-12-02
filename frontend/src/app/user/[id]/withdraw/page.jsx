@@ -1,8 +1,9 @@
 
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import {
   FiInfo,
   FiArrowLeft,
@@ -10,22 +11,23 @@ import {
   FiAlertCircle,
 } from "react-icons/fi";
 
-// Demo balances for each approved Donation Request.
-const donationRequests = [
-  {
-    id: "request-1",
-    title: "Medical Support for a Patient",
-    balance: 20000,
-  },
-  {
-    id: "request-2",
-    title: "Education Support for Children",
-    balance: 12000,
-  },
-];
+import { getDonationSummary } from "@/lib/donationApi";
+import { useWithdrawals } from "@/hooks/useWithdrawals";
+
+const formatMoney = (value) =>
+  `৳${Number(value || 0).toLocaleString("en-BD")}`;
 
 export default function WithdrawalPage() {
-  const [requests, setRequests] = useState([]);
+  const params = useParams();
+  const userId = params?.id;
+
+  const {
+    submit,
+    submitting,
+  } = useWithdrawals();
+
+  const [donationRequests, setDonationRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   const [postId, setPostId] = useState("");
   const [amount, setAmount] = useState("");
@@ -43,34 +45,47 @@ export default function WithdrawalPage() {
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
 
-  const formatMoney = (value) =>
-    `৳${value.toLocaleString("en-BD")}`;
+  const loadBalances = useCallback(async () => {
+    setLoading(true);
+    setError("");
 
-  // Calculate the remaining balance separately for each request.
-  const getAvailableBalance = (selectedPostId) => {
-    const selectedPost = donationRequests.find(
-      (post) => post.id === selectedPostId
-    );
+    try {
+      const data = await getDonationSummary();
 
-    if (!selectedPost) return 0;
+      const requests = (data.requests || [])
+        .filter(
+          (post) =>
+            String(post.status || "").toLowerCase() === "approved"
+        )
+        .map((post) => ({
+          id: post.postId,
+          title: post.title,
+          balance: Number(post.availableBalance || 0),
+        }));
 
-    const alreadyRequested = requests
-      .filter(
-        (request) =>
-          request.postId === selectedPostId &&
-          request.status !== "Rejected"
-      )
-      .reduce((total, request) => total + request.amount, 0);
+      setDonationRequests(requests);
+    } catch (err) {
+      setError(err.message || "Unable to load donation balances.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-    return Math.max(0, selectedPost.balance - alreadyRequested);
-  };
+  useEffect(() => {
+    loadBalances();
+  }, [loadBalances]);
 
-  const totalAvailable = donationRequests.reduce(
-    (total, post) => total + getAvailableBalance(post.id),
-    0
+  const selectedPost = useMemo(
+    () => donationRequests.find((post) => String(post.id) === String(postId)),
+    [donationRequests, postId]
   );
 
-  const selectedBalance = getAvailableBalance(postId);
+  const selectedBalance = selectedPost?.balance || 0;
+
+  const totalAvailable = donationRequests.reduce(
+    (total, post) => total + post.balance,
+    0
+  );
 
   const handlePostChange = (value) => {
     setPostId(value);
@@ -100,15 +115,16 @@ export default function WithdrawalPage() {
       setError(
         `You can withdraw a maximum of ${formatMoney(selectedBalance)} from this donation request.`
       );
-    } else if (value && numericAmount <= 0) {
+    } else if (value && (!Number.isFinite(numericAmount) || numericAmount <= 0)) {
       setError("Enter a valid withdrawal amount.");
     } else {
       setError("");
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+
     setError("");
     setSent(false);
 
@@ -141,54 +157,65 @@ export default function WithdrawalPage() {
       return;
     }
 
-    if (method === "Bank Transfer") {
-      if (!bankName.trim() || !accountNumber.trim() || !branchName.trim()) {
-        setError("Please complete all bank account details.");
-        return;
-      }
-    } else if (!walletNumber.trim()) {
+    if (
+      (method === "bKash" || method === "Nagad") &&
+      !walletNumber.trim()
+    ) {
       setError("Enter your mobile wallet number.");
       return;
     }
 
-    const newRequest = {
-      id: `WD-2026-${String(requests.length + 1).padStart(3, "0")}`,
-      postId,
-      amount: withdrawalAmount,
-      method,
-      accountName: accountName.trim(),
-      walletNumber: walletNumber.trim(),
-      bankName: bankName.trim(),
-      accountNumber: accountNumber.trim(),
-      branchName: branchName.trim(),
-      note: note.trim(),
-      date: new Date().toLocaleDateString("en-US", {
-        month: "short",
-        day: "2-digit",
-        year: "numeric",
-      }),
-      status: "Pending",
-    };
+    if (
+      method === "Bank Transfer" &&
+      (!bankName.trim() ||
+        !accountNumber.trim() ||
+        !branchName.trim())
+    ) {
+      setError("Please complete all bank account details.");
+      return;
+    }
 
-    setRequests((previous) => [newRequest, ...previous]);
+    try {
+      await submit({
+        postId,
+        amount: withdrawalAmount,
+        method:
+          method === "bKash"
+            ? "bkash"
+            : method === "Nagad"
+              ? "nagad"
+              : "bank_transfer",
+        accountName: accountName.trim(),
+        walletNumber: walletNumber.trim(),
+        bankName: bankName.trim(),
+        accountNumber: accountNumber.trim(),
+        branchName: branchName.trim(),
+        note: note.trim(),
+      });
 
-    setAmount("");
-    setMethod("");
-    setAccountName("");
-    setWalletNumber("");
-    setBankName("");
-    setAccountNumber("");
-    setBranchName("");
-    setNote("");
+      setAmount("");
+      setMethod("");
+      setAccountName("");
+      setWalletNumber("");
+      setBankName("");
+      setAccountNumber("");
+      setBranchName("");
+      setNote("");
+      setPostId("");
 
-    setSent(true);
+      setSent(true);
+
+      await loadBalances();
+    } catch (err) {
+      setError(err.message || "Unable to submit withdrawal request.");
+    }
   };
 
   return (
     <div className="container-shell max-w-3xl py-14">
       {/* Navigation */}
       <Link
-        href="/user/id/dashboard"
+        href={userId ? `/user/${userId}/dashboard` : "/user/me"}
         className="mb-8 inline-flex items-center gap-2 text-sm font-semibold text-[#176b45] transition hover:gap-3"
       >
         <FiArrowLeft />
@@ -213,11 +240,11 @@ export default function WithdrawalPage() {
       <div className="mt-8">
         <div className="card p-5">
           <p className="text-xs text-[#748078]">
-            Total available balance (demo)
+            Total available balance
           </p>
 
           <p className="mt-2 text-3xl font-black text-[#176b45]">
-            {formatMoney(totalAvailable)}
+            {loading ? "Loading..." : formatMoney(totalAvailable)}
           </p>
         </div>
       </div>
@@ -243,20 +270,29 @@ export default function WithdrawalPage() {
 
           <select
             required
+            disabled={loading || donationRequests.length === 0}
             className="form-field"
             value={postId}
             onChange={(e) => handlePostChange(e.target.value)}
           >
             <option value="" disabled>
-              Select an approved donation request
+              {loading
+                ? "Loading donation requests..."
+                : "Select an approved donation request"}
             </option>
 
             {donationRequests.map((post) => (
               <option key={post.id} value={post.id}>
-                {post.title}
+                {post.title} — {formatMoney(post.balance)}
               </option>
             ))}
           </select>
+
+          {!loading && donationRequests.length === 0 && (
+            <p className="mt-2 text-xs text-[#879188]">
+              No approved donation requests with available funds were found.
+            </p>
+          )}
         </div>
 
         {/* Selected request balance */}
@@ -271,7 +307,8 @@ export default function WithdrawalPage() {
             </p>
 
             <p className="mt-1 text-xs leading-5 text-[#748078]">
-              You can withdraw up to this amount from the selected request.
+              Pending withdrawal requests are already deducted from this
+              balance.
             </p>
           </div>
         )}
@@ -417,7 +454,10 @@ export default function WithdrawalPage() {
         {/* Optional note */}
         <div>
           <label className="form-label">
-            Note <span className="font-normal text-[#879188]">(Optional)</span>
+            Note{" "}
+            <span className="font-normal text-[#879188]">
+              (Optional)
+            </span>
           </label>
 
           <textarea
@@ -438,9 +478,10 @@ export default function WithdrawalPage() {
           <FiInfo className="mt-0.5 shrink-0" />
 
           <p className="text-xs leading-5">
-            Withdrawal requests are reviewed by administrators. Your identity,
-            donation request balance and payment details must be verified
-            before funds are processed.
+            Withdrawal requests are reviewed by administrators. Once your
+            request is submitted, the requested amount is reserved.
+            Administrators manually send the payment and mark the request
+            approved only after the money has been transferred.
           </p>
         </div>
 
@@ -456,16 +497,23 @@ export default function WithdrawalPage() {
         {sent && (
           <p className="flex items-center gap-2 rounded-lg bg-[#edf4ed] p-3 text-xs font-bold text-[#176b45]">
             <FiCheckCircle />
-            Demo request submitted successfully. No money has been transferred.
+            Withdrawal request submitted successfully. No money has been
+            transferred yet.
           </p>
         )}
 
         <button
           type="submit"
-          disabled={!postId || selectedBalance <= 0}
+          disabled={
+            loading ||
+            submitting ||
+            !postId ||
+            selectedBalance <= 0 ||
+            donationRequests.length === 0
+          }
           className="btn-primary w-full disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Submit withdrawal request
+          {submitting ? "Submitting request..." : "Submit withdrawal request"}
         </button>
       </form>
     </div>

@@ -185,7 +185,7 @@ export default function ExplorePage() {
 
                       {/* VIEW DETAILS */}
                       <Link
-                        href={`/post/${item._id}`}
+                        href={`/explore/${item._id}`}
                         className="mt-4 flex items-center justify-between rounded-xl bg-[#176b45] px-4 py-3 text-xs font-extrabold !text-white transition hover:bg-[#125638] hover:!text-white"
                       >
                         <span className="!text-white">

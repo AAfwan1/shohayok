@@ -30,12 +30,8 @@ import {
   sharePost,
 } from "@/lib/postApi";
 
+import { initiateDonation } from "@/lib/donationApi";
 import { useSelector } from "react-redux";
-
-const DONATION_UI_MOCK = {
-  raisedAmount: 25000,
-  defaultGoal: 50000,
-};
 
 const formatDate = (date) => {
   if (!date) return "Date not specified";
@@ -48,9 +44,12 @@ const formatDate = (date) => {
 };
 
 const formatAmount = (amount, currency = "BDT") => {
-  return new Intl.NumberFormat("en-BD", {
-    maximumFractionDigits: 0,
-  }).format(Number(amount) || 0) + ` ${currency === "BDT" ? "৳" : currency}`;
+  return (
+    new Intl.NumberFormat("en-BD", {
+      maximumFractionDigits: 0,
+    }).format(Number(amount) || 0) +
+    ` ${currency === "BDT" ? "৳" : currency}`
+  );
 };
 
 function DetailItem({ icon: Icon, label, value }) {
@@ -63,7 +62,10 @@ function DetailItem({ icon: Icon, label, value }) {
       </span>
 
       <div className="min-w-0">
-        <p className="text-xs font-medium text-[#718078]">{label}</p>
+        <p className="text-xs font-medium text-[#718078]">
+          {label}
+        </p>
+
         <p className="mt-1 break-words text-sm font-semibold text-[#153b29]">
           {value}
         </p>
@@ -72,7 +74,7 @@ function DetailItem({ icon: Icon, label, value }) {
   );
 }
 
-function DonationForm() {
+function DonationForm({ postId, disabled }) {
   const [form, setForm] = useState({
     amount: "",
     name: "",
@@ -81,18 +83,68 @@ function DonationForm() {
     note: "",
   });
 
-  const [submitted, setSubmitted] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const updateField = (event) => {
+    const { name, value } = event.target;
+
     setForm((current) => ({
       ...current,
-      [event.target.name]: event.target.value,
+      [name]: value,
     }));
+
+    if (error) setError("");
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
-    setSubmitted(true);
+
+    if (loading || disabled) return;
+
+    const amount = Number(form.amount);
+
+    if (!Number.isFinite(amount) || amount < 10) {
+      setError("Minimum donation amount is ৳10.");
+      return;
+    }
+
+    if (
+      !form.name.trim() ||
+      !form.email.trim() ||
+      !form.phone.trim()
+    ) {
+      setError("Please complete all required fields.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+
+    try {
+      const result = await initiateDonation({
+        postId,
+        amount,
+        name: form.name.trim(),
+        email: form.email.trim(),
+        phone: form.phone.trim(),
+        note: form.note.trim(),
+      });
+
+      if (!result?.checkoutUrl) {
+        throw new Error(
+          "Payment checkout URL was not received."
+        );
+      }
+
+      window.location.assign(result.checkoutUrl);
+    } catch (err) {
+      setError(
+        err.message || "Unable to start your donation payment."
+      );
+
+      setLoading(false);
+    }
   };
 
   return (
@@ -105,139 +157,133 @@ function DonationForm() {
         Your support can make a real difference.
       </p>
 
-      {submitted ? (
-        <div className="mt-5 rounded-2xl bg-[#eaf5ed] p-5 text-center">
-          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#176b45] text-white">
-            <FiCheck size={23} />
-          </span>
+      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <div>
+          <label className="mb-2 block text-sm font-semibold text-[#153b29]">
+            Donation amount (৳)
+          </label>
 
-          <h4 className="mt-3 font-bold text-[#153b29]">
-            Thank you for your support!
-          </h4>
+          <input
+            type="number"
+            name="amount"
+            min="10"
+            step="1"
+            required
+            value={form.amount}
+            onChange={updateField}
+            placeholder="Enter amount"
+            disabled={loading || disabled}
+            className="w-full rounded-xl border border-[#dce7dd] bg-[#f7faf7] px-4 py-3 text-sm outline-none transition focus:border-[#176b45] disabled:opacity-60"
+          />
 
-          <p className="mt-1 text-sm text-[#718078]">
-            This is a UI demo. Payment integration will be added later.
-          </p>
-
-          <button
-            type="button"
-            onClick={() => setSubmitted(false)}
-            className="mt-4 text-sm font-semibold text-[#176b45]"
-          >
-            Make another donation
-          </button>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {[100, 500, 1000, 2000].map((amount) => (
+              <button
+                key={amount}
+                type="button"
+                disabled={loading || disabled}
+                onClick={() =>
+                  setForm((current) => ({
+                    ...current,
+                    amount: String(amount),
+                  }))
+                }
+                className="rounded-lg border border-[#dce7dd] px-3 py-1.5 text-xs font-semibold text-[#176b45] transition hover:bg-[#eaf2eb] disabled:opacity-50"
+              >
+                ৳{amount}
+              </button>
+            ))}
+          </div>
         </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div>
+
+        {[
+          {
+            name: "name",
+            label: "Full name",
+            placeholder: "Your name",
+            type: "text",
+          },
+          {
+            name: "email",
+            label: "Email address",
+            placeholder: "you@example.com",
+            type: "email",
+          },
+          {
+            name: "phone",
+            label: "Phone number",
+            placeholder: "01XXXXXXXXX",
+            type: "tel",
+          },
+        ].map((field) => (
+          <div key={field.name}>
             <label className="mb-2 block text-sm font-semibold text-[#153b29]">
-              Donation amount (৳)
+              {field.label}
             </label>
 
             <input
-              type="number"
-              name="amount"
-              min="1"
+              type={field.type}
+              name={field.name}
               required
-              value={form.amount}
+              value={form[field.name]}
               onChange={updateField}
-              placeholder="Enter amount"
-              className="w-full rounded-xl border border-[#dce7dd] bg-[#f7faf7] px-4 py-3 text-sm outline-none transition focus:border-[#176b45]"
-            />
-
-            <div className="mt-2 flex flex-wrap gap-2">
-              {[100, 500, 1000, 2000].map((amount) => (
-                <button
-                  key={amount}
-                  type="button"
-                  onClick={() =>
-                    setForm((current) => ({
-                      ...current,
-                      amount: String(amount),
-                    }))
-                  }
-                  className="rounded-lg border border-[#dce7dd] px-3 py-1.5 text-xs font-semibold text-[#176b45] transition hover:bg-[#eaf2eb]"
-                >
-                  ৳{amount}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {[
-            {
-              name: "name",
-              label: "Full name",
-              placeholder: "Your name",
-              type: "text",
-            },
-            {
-              name: "email",
-              label: "Email address",
-              placeholder: "you@example.com",
-              type: "email",
-            },
-            {
-              name: "phone",
-              label: "Phone number",
-              placeholder: "01XXXXXXXXX",
-              type: "tel",
-            },
-          ].map((field) => (
-            <div key={field.name}>
-              <label className="mb-2 block text-sm font-semibold text-[#153b29]">
-                {field.label}
-              </label>
-
-              <input
-                type={field.type}
-                name={field.name}
-                required
-                value={form[field.name]}
-                onChange={updateField}
-                placeholder={field.placeholder}
-                className="w-full rounded-xl border border-[#dce7dd] bg-[#f7faf7] px-4 py-3 text-sm outline-none transition focus:border-[#176b45]"
-              />
-            </div>
-          ))}
-
-          <div>
-            <label className="mb-2 block text-sm font-semibold text-[#153b29]">
-              Note (optional)
-            </label>
-
-            <textarea
-              name="note"
-              rows={3}
-              value={form.note}
-              onChange={updateField}
-              placeholder="Write a message..."
-              className="w-full resize-none rounded-xl border border-[#dce7dd] bg-[#f7faf7] px-4 py-3 text-sm outline-none transition focus:border-[#176b45]"
+              placeholder={field.placeholder}
+              disabled={loading || disabled}
+              className="w-full rounded-xl border border-[#dce7dd] bg-[#f7faf7] px-4 py-3 text-sm outline-none transition focus:border-[#176b45] disabled:opacity-60"
             />
           </div>
+        ))}
 
-          <button
-            type="submit"
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#176b45] px-5 py-3.5 text-sm font-bold text-white transition hover:bg-[#125638]"
-          >
-            <FiHeart size={17} />
-            Continue
-          </button>
+        <div>
+          <label className="mb-2 block text-sm font-semibold text-[#153b29]">
+            Note (optional)
+          </label>
 
-          <p className="text-center text-xs text-[#8a9890]">
-            Demo form only. No payment will be processed.
-          </p>
-        </form>
-      )}
+          <textarea
+            name="note"
+            rows={3}
+            maxLength={500}
+            value={form.note}
+            onChange={updateField}
+            placeholder="Write a message..."
+            disabled={loading || disabled}
+            className="w-full resize-none rounded-xl border border-[#dce7dd] bg-[#f7faf7] px-4 py-3 text-sm outline-none transition focus:border-[#176b45] disabled:opacity-60"
+          />
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading || disabled}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#176b45] px-5 py-3.5 text-sm font-bold text-white transition hover:bg-[#125638] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <FiHeart size={17} />
+
+          {loading
+            ? "Connecting to payment..."
+            : "Continue to payment"}
+        </button>
+
+        <p className="text-center text-xs text-[#8a9890]">
+          You will be redirected to SSLCommerz secure checkout.
+        </p>
+      </form>
     </div>
   );
 }
 
-export default function PostDetailPage({ postId, expectedType }) {
+export default function PostDetailPage({
+  postId,
+  expectedType,
+}) {
   const params = useParams();
   const id = postId || params?.id;
 
-  const user = useSelector((state) => state.user.profile);
   const isAuthenticated = useSelector(
     (state) => state.user.isAuthenticated
   );
@@ -277,7 +323,10 @@ export default function PostDetailPage({ postId, expectedType }) {
         throw new Error("Post not found.");
       }
 
-      if (expectedType && currentPost.type !== expectedType) {
+      if (
+        expectedType &&
+        currentPost.type !== expectedType
+      ) {
         throw new Error("This post is not available here.");
       }
 
@@ -294,7 +343,13 @@ export default function PostDetailPage({ postId, expectedType }) {
   }, [loadPost]);
 
   useEffect(() => {
-    if (!isAuthenticated || !id || post?.type !== "event") return;
+    if (
+      !isAuthenticated ||
+      !id ||
+      post?.type !== "event"
+    ) {
+      return;
+    }
 
     let active = true;
 
@@ -317,14 +372,20 @@ export default function PostDetailPage({ postId, expectedType }) {
 
   const showPreviousImage = useCallback(() => {
     setLightboxIndex((current) => {
-      if (current === null || images.length === 0) return current;
+      if (current === null || images.length === 0) {
+        return current;
+      }
+
       return (current - 1 + images.length) % images.length;
     });
   }, [images.length]);
 
   const showNextImage = useCallback(() => {
     setLightboxIndex((current) => {
-      if (current === null || images.length === 0) return current;
+      if (current === null || images.length === 0) {
+        return current;
+      }
+
       return (current + 1) % images.length;
     });
   }, [images.length]);
@@ -419,9 +480,23 @@ export default function PostDetailPage({ postId, expectedType }) {
     : post.eventDetails || {};
 
   const author = post.author || {};
-  const goal = Number(details.goalAmount) || DONATION_UI_MOCK.defaultGoal;
-  const raised = DONATION_UI_MOCK.raisedAmount;
-  const progress = goal > 0 ? Math.min((raised / goal) * 100, 100) : 0;
+
+  const goal = Number(details.goalAmount) || 0;
+  const raised = Number(post.raisedAmount) || 0;
+  const donorCount = Number(post.donorCount) || 0;
+
+  const remaining = Math.max(0, goal - raised);
+
+  const progress =
+    goal > 0
+      ? Math.min(
+          100,
+          Math.round((raised / goal) * 100)
+        )
+      : 0;
+
+  const approved =
+    String(post.status).toLowerCase() === "approved";
 
   return (
     <main className="min-h-screen bg-[#f7faf7] pb-16">
@@ -435,9 +510,7 @@ export default function PostDetailPage({ postId, expectedType }) {
         </Link>
 
         <div className="mt-6 grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_370px]">
-          {/* Main content */}
           <div className="min-w-0">
-            {/* Cover image */}
             <div className="relative aspect-[16/9] overflow-hidden rounded-3xl bg-[#e5ece5] shadow-sm">
               {images[0] ? (
                 <>
@@ -458,7 +531,9 @@ export default function PostDetailPage({ postId, expectedType }) {
                   </button>
 
                   <span className="pointer-events-none absolute left-5 top-5 z-20 rounded-full bg-white/95 px-4 py-2 text-xs font-bold capitalize text-[#176b45] shadow-sm">
-                    {isDonation ? "Donation request" : "Event"}
+                    {isDonation
+                      ? "Donation request"
+                      : "Event"}
                   </span>
 
                   <button
@@ -477,7 +552,6 @@ export default function PostDetailPage({ postId, expectedType }) {
               )}
             </div>
 
-            {/* Thumbnail gallery */}
             {images.length > 1 && (
               <div className="mt-4 flex gap-3 overflow-x-auto pb-2">
                 {images.map((image, index) => (
@@ -500,14 +574,16 @@ export default function PostDetailPage({ postId, expectedType }) {
               </div>
             )}
 
-            {/* Title and details */}
             <div className="mt-8">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-[#e5f1e8] px-3 py-1.5 text-xs font-bold capitalize text-[#176b45]">
-                  {details.category || (isDonation ? "Community support" : "Community event")}
+                  {details.category ||
+                    (isDonation
+                      ? "Community support"
+                      : "Community event")}
                 </span>
 
-                {post.status === "approved" && (
+                {approved && (
                   <span className="flex items-center gap-1 rounded-full bg-[#e5f1e8] px-3 py-1.5 text-xs font-semibold text-[#176b45]">
                     <FiCheck size={13} />
                     Verified
@@ -555,10 +631,13 @@ export default function PostDetailPage({ postId, expectedType }) {
                     {details.startAt && (
                       <span className="flex items-center gap-2">
                         <FiClock className="text-[#176b45]" />
-                        {new Date(details.startAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                        {new Date(details.startAt).toLocaleTimeString(
+                          [],
+                          {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          }
+                        )}
                       </span>
                     )}
                   </>
@@ -566,7 +645,6 @@ export default function PostDetailPage({ postId, expectedType }) {
               </div>
             </div>
 
-            {/* Description */}
             <section className="mt-8 rounded-3xl border border-[#e5ece5] bg-white p-6 sm:p-8">
               <h2 className="text-xl font-bold text-[#153b29]">
                 About this {isDonation ? "request" : "event"}
@@ -587,7 +665,6 @@ export default function PostDetailPage({ postId, expectedType }) {
               )}
             </section>
 
-            {/* Author */}
             <section className="mt-6 rounded-3xl border border-[#e5ece5] bg-white p-6">
               <h2 className="text-lg font-bold text-[#153b29]">
                 Posted by
@@ -608,7 +685,9 @@ export default function PostDetailPage({ postId, expectedType }) {
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-lg font-bold text-[#176b45]">
-                      {(author.fullName || "U").charAt(0).toUpperCase()}
+                      {(author.fullName || "U")
+                        .charAt(0)
+                        .toUpperCase()}
                     </div>
                   )}
                 </div>
@@ -629,7 +708,6 @@ export default function PostDetailPage({ postId, expectedType }) {
               </Link>
             </section>
 
-            {/* Share */}
             <button
               type="button"
               onClick={handleShare}
@@ -640,7 +718,6 @@ export default function PostDetailPage({ postId, expectedType }) {
             </button>
           </div>
 
-          {/* Sidebar */}
           <aside className="min-w-0 lg:sticky lg:top-6">
             <div className="rounded-3xl border border-[#e5ece5] bg-white p-6 shadow-sm">
               {isDonation ? (
@@ -656,43 +733,79 @@ export default function PostDetailPage({ postId, expectedType }) {
                     </p>
 
                     <p className="mt-1 text-sm text-[#718078]">
-                      raised of {formatAmount(goal)}
+                      raised of{" "}
+                      {goal > 0
+                        ? formatAmount(goal)
+                        : "No target specified"}
                     </p>
                   </div>
 
-                  <div className="mt-5 h-3 overflow-hidden rounded-full bg-[#e5ece5]">
-                    <div
-                      className="h-full rounded-full bg-[#176b45] transition-all"
-                      style={{ width: `${progress}%` }}
-                    />
-                  </div>
+                  {goal > 0 && (
+                    <div className="mt-5">
+                      <div className="h-3 overflow-hidden rounded-full bg-[#eaf2eb]">
+                        <div
+                          className="h-full rounded-full bg-[#238653] transition-all duration-500"
+                          style={{
+                            width: `${progress}%`,
+                          }}
+                        />
+                      </div>
 
-                  <div className="mt-2 flex justify-between text-xs text-[#718078]">
-                    <span>{Math.round(progress)}% funded</span>
-                    <span>{formatAmount(Math.max(goal - raised, 0))} left</span>
-                  </div>
+                      <div className="mt-2 flex justify-between gap-2 text-xs font-semibold">
+                        <span className="text-[#176b45]">
+                          {progress}% funded
+                        </span>
+
+                        <span className="text-right text-[#718078]">
+                          {formatAmount(remaining)} remaining
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="mt-6 grid grid-cols-2 gap-3">
                     <div className="rounded-2xl bg-[#f2f7f2] p-4">
-                      <FiTarget className="text-[#176b45]" size={19} />
+                      <FiTarget
+                        className="text-[#176b45]"
+                        size={19}
+                      />
+
                       <p className="mt-3 text-lg font-bold text-[#153b29]">
-                        {formatAmount(goal)}
+                        {goal > 0
+                          ? formatAmount(goal)
+                          : "—"}
                       </p>
-                      <p className="mt-1 text-xs text-[#718078]">Goal</p>
+
+                      <p className="mt-1 text-xs text-[#718078]">
+                        Goal
+                      </p>
                     </div>
 
                     <div className="rounded-2xl bg-[#f2f7f2] p-4">
-                      <FiUsers className="text-[#176b45]" size={19} />
+                      <FiUsers
+                        className="text-[#176b45]"
+                        size={19}
+                      />
+
                       <p className="mt-3 text-lg font-bold text-[#153b29]">
-                        {post.donorCount ?? "—"}
+                        {donorCount.toLocaleString("en-BD")}
                       </p>
+
                       <p className="mt-1 text-xs text-[#718078]">
                         Supporters
                       </p>
                     </div>
                   </div>
 
-                  <DonationForm />
+                  {approved ? (
+                    <DonationForm
+                      postId={post._id || id}
+                    />
+                  ) : (
+                    <div className="mt-7 rounded-2xl bg-[#f2f7f2] p-4 text-center text-sm text-[#718078]">
+                      Donations are available after this request is approved.
+                    </div>
+                  )}
                 </>
               ) : (
                 <>
@@ -722,7 +835,9 @@ export default function PostDetailPage({ postId, expectedType }) {
                     <DetailItem
                       icon={FiMapPin}
                       label="Location"
-                      value={details.location || details.address}
+                      value={
+                        details.location || details.address
+                      }
                     />
 
                     {details.category && (
@@ -738,7 +853,9 @@ export default function PostDetailPage({ postId, expectedType }) {
                     <button
                       type="button"
                       onClick={handleInterest}
-                      disabled={!isAuthenticated || interestLoading}
+                      disabled={
+                        !isAuthenticated || interestLoading
+                      }
                       className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                         interested
                           ? "border border-[#176b45] bg-[#eaf2eb] text-[#176b45]"
@@ -746,6 +863,7 @@ export default function PostDetailPage({ postId, expectedType }) {
                       }`}
                     >
                       {interested ? <FiCheck /> : <FiHeart />}
+
                       {interestLoading
                         ? "Please wait..."
                         : interested
@@ -770,7 +888,6 @@ export default function PostDetailPage({ postId, expectedType }) {
         </div>
       </div>
 
-      {/* Full-screen image popup */}
       {isLightboxOpen && images[lightboxIndex] && (
         <div
           role="dialog"

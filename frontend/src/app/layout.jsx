@@ -1,10 +1,9 @@
 
 import "./globals.css";
-import SiteHeader from "@/components/SiteHeader";
-import SiteFooter from "@/components/SiteFooter";
 import ReduxProvider from "@/redux/Provider";
 import AuthInitializer from "@/components/auth/AuthInitializer";
-
+import ConditionalSiteLayout from "@/components/ConditionalSiteLayout";
+import { Suspense } from "react";
 export const metadata = {
   title: "Shohayok | Together, We Make Change",
   description:
@@ -17,9 +16,11 @@ export default function RootLayout({ children }) {
       <body>
         <ReduxProvider>
           <AuthInitializer />
-          <SiteHeader />
-          <main>{children}</main>
-          <SiteFooter />
+          <Suspense fallback={null}>
+          <ConditionalSiteLayout>
+            {children}
+          </ConditionalSiteLayout>
+          </Suspense>
         </ReduxProvider>
       </body>
     </html>

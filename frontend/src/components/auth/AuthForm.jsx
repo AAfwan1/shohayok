@@ -284,7 +284,6 @@ export default function AuthForm({ mode = "login" }) {
 
         const next = searchParams.get("next");
 
-        // Only allow safe internal redirects.
         const redirectTo =
           next &&
           next.startsWith("/") &&
@@ -572,12 +571,15 @@ export default function AuthForm({ mode = "login" }) {
                     onToggle={() => setShowPassword((prev) => !prev)}
                   />
 
+                  {/* FORGOT PASSWORD LINK */}
                   <div className="flex justify-end">
                     <Link
                       href="/forgot-password"
-                      className="text-xs font-bold text-[#176b45] transition hover:text-[#c9434b]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#dcebdd] bg-[#eaf3ec] px-3.5 py-2.5 text-xs font-extrabold text-[#176b45] transition hover:border-[#176b45] hover:bg-[#dcebdd]"
                     >
+                      <FiLock size={13} />
                       Forgot password?
+                      <FiArrowUpRight size={13} />
                     </Link>
                   </div>
                 </>
@@ -720,29 +722,54 @@ export default function AuthForm({ mode = "login" }) {
               <div className="h-px flex-1 bg-[#e9eee8]" />
             </div>
 
-            <p className="text-center text-xs text-[#829087]">
+            {/* ACCOUNT SWITCH PANEL */}
+            <div className="rounded-2xl border border-[#e1ebe1] bg-[#f7faf6] p-5 text-center">
               {mode === "login" ? (
                 <>
-                  New to Shohayok?{" "}
+                  <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#e4f0e5] text-[#176b45]">
+                    <FiUsers size={18} />
+                  </div>
+
+                  <p className="text-sm font-extrabold text-[#153b29]">
+                    New to Shohayok?
+                  </p>
+
+                  <p className="mt-1 text-xs leading-5 text-[#829087]">
+                    Create an account and become part of our community.
+                  </p>
+
                   <Link
                     href="/register"
-                    className="font-extrabold text-[#176b45] transition hover:text-[#c9434b]"
+                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#176b45] bg-white px-4 py-3.5 text-sm font-extrabold text-[#176b45] transition hover:bg-[#176b45] hover:text-white"
                   >
-                    Create an account
+                    Create your account
+                    <FiArrowUpRight size={16} />
                   </Link>
                 </>
               ) : (
                 <>
-                  Already have an account?{" "}
+                  <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#e4f0e5] text-[#176b45]">
+                    <FiUser size={18} />
+                  </div>
+
+                  <p className="text-sm font-extrabold text-[#153b29]">
+                    Already have an account?
+                  </p>
+
+                  <p className="mt-1 text-xs leading-5 text-[#829087]">
+                    Sign in to continue using Shohayok.
+                  </p>
+
                   <Link
                     href="/login"
-                    className="font-extrabold text-[#176b45] transition hover:text-[#c9434b]"
+                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#176b45] bg-white px-4 py-3.5 text-sm font-extrabold text-[#176b45] transition hover:bg-[#176b45] hover:text-white"
                   >
-                    Sign in
+                    Sign in to your account
+                    <FiArrowUpRight size={16} />
                   </Link>
                 </>
               )}
-            </p>
+            </div>
           </div>
 
           <div className="mt-6 flex items-center justify-center gap-2 text-[10px] font-semibold text-[#a0aca2]">
