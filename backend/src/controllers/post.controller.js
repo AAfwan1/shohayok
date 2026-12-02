@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import User from "../models/User.js";
 import Post from "../models/Post.js";
 import Interest from "../models/Interest.js";
+import Donation from "../models/Donation.js";
 
 /* =========================================================
    HELPER FUNCTIONS
@@ -480,6 +481,7 @@ export async function getUserPosts(req, res) {
  * Returns 404 for invalid IDs, missing posts,
  * pending posts and rejected posts.
  */
+
 export async function getPost(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -503,7 +505,58 @@ export async function getPost(req, res) {
       });
     }
 
-    return res.json({ success: true, data: { post } });
+    let raisedAmount = 0;
+    let donorCount = 0;
+
+    if (post.type === "donation_request") {
+      const [summary] = await Donation.aggregate([
+        {
+          $match: {
+            "donationRequest.postId": post._id,
+            paymentStatus: "Completed",
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            raisedAmount: { $sum: "$amount" },
+            donorCount: { $sum: 1 },
+          },
+        },
+      ]);
+
+      raisedAmount = summary?.raisedAmount || 0;
+      donorCount = summary?.donorCount || 0;
+    }
+
+    const goalAmount =
+      Number(post.donationDetails?.goalAmount) || 0;
+
+    const remainingAmount = Math.max(
+      0,
+      goalAmount - raisedAmount
+    );
+
+    const progressPercent =
+      goalAmount > 0
+        ? Math.min(
+            100,
+            Math.round((raisedAmount / goalAmount) * 100)
+          )
+        : 0;
+
+    return res.json({
+      success: true,
+      data: {
+        post: {
+          ...post,
+          raisedAmount,
+          donorCount,
+          remainingAmount,
+          progressPercent,
+        },
+      },
+    });
   } catch (error) {
     console.error("Get post error:", error);
 
@@ -518,19 +571,10 @@ export async function getPost(req, res) {
    POST UPDATES
 ========================================================= */
 
-/**
- * UPDATE POST
- *
- * Route: PATCH /api/posts/:id
- * Access: Post owner or admin.
- *
- * Owners can edit their own posts.
- * Admins can edit any user's posts.
- * Moderators cannot edit another user's post.
- *
- * Owner edits reset approval status to pending.
- * Admin edits preserve the existing moderation status.
- */
+
+/* UPDATE POST
+   Access: Owner, admin, or moderator.
+*/
 export async function updatePost(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -550,10 +594,13 @@ export async function updatePost(req, res) {
       });
     }
 
-    const isOwner = post.author.toString() === actor._id.toString();
-    const isAdmin = actor.role === "admin";
+    const isOwner =
+      post.author.toString() === actor._id.toString();
 
-    if (!isOwner && !isAdmin) {
+    const isAdminOrModerator =
+      ["admin", "modaretor"].includes(actor.role);
+
+    if (!isOwner && !isAdminOrModerator) {
       return res.status(403).json({
         success: false,
         message: "You cannot edit this post.",
@@ -571,8 +618,8 @@ export async function updatePost(req, res) {
 
     Object.assign(post, updates);
 
-    // User edits require a fresh review.
-    if (!isAdmin) {
+    // Only ordinary owner edits require fresh moderation.
+    if (!isAdminOrModerator) {
       post.status = "pending";
       post.reviewedBy = null;
       post.reviewedAt = null;
@@ -596,23 +643,9 @@ export async function updatePost(req, res) {
   }
 }
 
-/* =========================================================
-   POST DELETION
-========================================================= */
-
-/**
- * DELETE POST
- *
- * Route: DELETE /api/posts/:id
- * Access: Post owner or admin.
- *
- * Owners can delete their own posts.
- * Admins can delete any post.
- * Moderators cannot delete another user's post.
- *
- * Also deletes associated interests and removes
- * the post reference from the author's User document.
- */
+/* DELETE POST
+   Access: Owner, admin, or moderator.
+*/
 export async function deletePost(req, res) {
   try {
     if (!isValidId(req.params.id)) {
@@ -632,9 +665,13 @@ export async function deletePost(req, res) {
       });
     }
 
-    const isOwner = post.author.toString() === actor._id.toString();
+    const isOwner =
+      post.author.toString() === actor._id.toString();
 
-    if (!isOwner && actor.role !== "admin") {
+    const isAdminOrModerator =
+      ["admin", "modaretor"].includes(actor.role);
+
+    if (!isOwner && !isAdminOrModerator) {
       return res.status(403).json({
         success: false,
         message: "You cannot delete this post.",
@@ -682,21 +719,164 @@ export async function deletePost(req, res) {
 export async function getModerationPosts(req, res) {
   try {
     const { page, limit, skip } = pagination(req.query);
-    const status = ["pending", "approved", "rejected"].includes(req.query.status)
-      ? req.query.status
-      : "pending";
 
-    const filter = { status };
+    const { status = "all", type, search, fromDate, toDate } = req.query;
 
-    const [posts, total] = await Promise.all([
-      Post.find(filter)
-        .populate("author", "fullName username profileImage")
-        .sort({ createdAt: 1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      Post.countDocuments(filter),
-    ]);
+    const validStatuses = ["all", "pending", "approved", "rejected"];
+    const validTypes = ["event", "donation_request"];
+
+    if (!validStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post status.",
+      });
+    }
+
+    if (type && !validTypes.includes(type)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post type.",
+      });
+    }
+
+    const filter = {};
+
+    if (status !== "all") {
+      filter.status = status;
+    }
+
+    if (type) {
+      filter.type = type;
+    }
+
+    // Escape regex characters to prevent user input
+    // from becoming an unintended regular expression.
+    if (typeof search === "string" && search.trim()) {
+      const safeSearch = search.trim().slice(0, 100).replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+      );
+
+      filter.$or = [
+        { title: { $regex: safeSearch, $options: "i" } },
+        { "author.fullName": { $regex: safeSearch, $options: "i" } },
+        { "author.username": { $regex: safeSearch, $options: "i" } },
+      ];
+    }
+
+    const parseDate = (value) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+
+      const date = new Date(`${value}T00:00:00.000Z`);
+
+      if (
+        Number.isNaN(date.getTime()) ||
+        date.toISOString().slice(0, 10) !== value
+      ) {
+        return null;
+      }
+
+      return date;
+    };
+
+    let startDate;
+    let endDate;
+
+    if (fromDate) {
+      startDate = parseDate(fromDate);
+
+      if (!startDate) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid start date.",
+        });
+      }
+    }
+
+    if (toDate) {
+      endDate = parseDate(toDate);
+
+      if (!endDate) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid end date.",
+        });
+      }
+
+      // Include the entire selected end date.
+      endDate.setUTCDate(endDate.getUTCDate() + 1);
+    }
+
+    if (startDate && endDate && startDate >= endDate) {
+      return res.status(400).json({
+        success: false,
+        message: "End date must be on or after start date.",
+      });
+    }
+
+    if (startDate || endDate) {
+      filter.createdAt = {};
+
+      if (startDate) filter.createdAt.$gte = startDate;
+      if (endDate) filter.createdAt.$lt = endDate;
+    }
+
+    // Search populated author fields using an aggregation lookup.
+    const pipeline = [
+      {
+        $lookup: {
+          from: "users",
+          localField: "author",
+          foreignField: "_id",
+          as: "author",
+        },
+      },
+      {
+        $unwind: {
+          path: "$author",
+          preserveNullAndEmptyArrays: true,
+        },
+      },
+      { $match: filter },
+      { $sort: { createdAt: -1, _id: -1 } },
+      {
+        $facet: {
+          posts: [
+            { $skip: skip },
+            { $limit: limit },
+            {
+              $project: {
+                title: 1,
+                description: 1,
+                type: 1,
+                status: 1,
+                coverImage: 1,
+                images: 1,
+                eventDetails: 1,
+                donationDetails: 1,
+                rejectionReason: 1,
+                interestCount: 1,
+                shareCount: 1,
+                createdAt: 1,
+                updatedAt: 1,
+                author: {
+                  _id: "$author._id",
+                  fullName: "$author.fullName",
+                  username: "$author.username",
+                  profileImage: "$author.profileImage",
+                },
+              },
+            },
+          ],
+          count: [{ $count: "total" }],
+        },
+      },
+    ];
+
+    const [result] = await Post.aggregate(pipeline);
+
+    const posts = result?.posts || [];
+    const total = result?.count?.[0]?.total || 0;
 
     return res.json({
       success: true,
@@ -715,11 +895,10 @@ export async function getModerationPosts(req, res) {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to retrieve moderation posts.",
+      message: "Unable to retrieve posts.",
     });
   }
 }
-
 /**
  * APPROVE OR REJECT POST
  *

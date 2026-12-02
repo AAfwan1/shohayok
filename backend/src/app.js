@@ -10,6 +10,10 @@ import authRoutes from "./routes/auth.routes.js";
 import userRoutes from "./routes/user.routes.js";
 import uploadRoutes from "./routes/upload.routes.js";
 import postRoutes from "./routes/post.routes.js";
+import adminUserRoutes from "./routes/adminUser.routes.js";
+import donationRoutes from "./routes/donation.routes.js";
+import paymentRoutes from "./routes/payment.routes.js";
+import withdrawalRoutes from "./routes/withdrawal.routes.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -41,6 +45,11 @@ app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/uploads", uploadRoutes);
 app.use("/api/posts", postRoutes);
+
+app.use("/api/admin/users", adminUserRoutes);
+app.use("/api/donations", donationRoutes);
+app.use("/api/payments", paymentRoutes);
+app.use("/api/withdrawals", withdrawalRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
