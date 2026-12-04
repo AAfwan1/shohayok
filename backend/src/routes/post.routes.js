@@ -19,11 +19,16 @@ import {
 
 import { requireAuth } from "../middleware/auth.middleware.js";
 import { requireModeratorOrAdmin } from "../middleware/role.middleware.js";
+import { searchPosts } from "../controllers/search.controller.js";
 
 const router = Router();
 
 // Public feed and profile posts
 router.get("/", getPosts);
+
+// Public search — keep before /:id
+router.get("/search", searchPosts);
+
 router.get("/user/:userId", getUserPosts);
 
 // Authenticated user's posts
