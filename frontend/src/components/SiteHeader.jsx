@@ -75,7 +75,7 @@ function SiteHeaderContent() {
     const query = search.trim();
     if (!query) return;
 
-    router.push(`/explore?search=${encodeURIComponent(query)}`);
+    router.push(`/search?q=${encodeURIComponent(query)}`);
     setSearchOpen(false);
   };
 
